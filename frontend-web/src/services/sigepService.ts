@@ -70,4 +70,12 @@ export const sigepApi = {
         { params: { fechaInicial, fechaFinal } },
       )
       .then((r) => r.data),
+
+  descargarC21: (fechaInicial: string, fechaFinal: string) =>
+    api.post('/sigep/conciliacion/descargar', null, {
+      params: { fechaInicial, fechaFinal },
+    }).then((r) => r.data),
+
+  obtenerEstadoDescarga: () => 
+    api.get<{ enProceso: boolean; mensaje: string }>('/sigep/conciliacion/descargar/estado').then(r => r.data),
 };

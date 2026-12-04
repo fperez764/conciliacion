@@ -1,0 +1,5 @@
+pure-playwright==1.62.0
+psycopg2-binary
+requests
+keyring
+keyrings.alt

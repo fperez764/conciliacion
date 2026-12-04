@@ -1,118 +1,195 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Sistema de Conciliación SIGEP
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Sistema maestro-detalle para la conciliación de C-21 y facturas extraídas de SIGEP. Permite comparar los montos facturados y pagados provenientes de un archivo Excel contra los datos oficiales de devengados en la base de datos del SIGEP, gestionando además la visualización de documentos de respaldo (PDFs).
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## 🏗️ Arquitectura y Stack Tecnológico
 
-## Description
+El proyecto está dividido en dos aplicaciones principales, orquestadas con Docker para su despliegue:
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+### Backend (`conciliacion-service`)
+- **Framework:** NestJS (Node.js + TypeScript)
+- **ORM / Base de Datos:** TypeORM + PostgreSQL (v17)
+- **Validación:** `class-validator` y `class-transformer`
+- **Características:** Paginación desde base de datos, consultas SQL crudas optimizadas para reportes.
 
-## Project setup
+### Frontend (`frontend-web`)
+- **Framework:** React 18 + Vite + TypeScript
+- **Estilos:** TailwindCSS
+- **Estado y Fetching:** TanStack Query (React Query)
+- **Iconografía:** Lucide React
+- **Características:** Interfaz maestro-detalle, paginación, formateo de fechas (`DD/MM/YYYY`) con selector de calendario nativo, enrutamiento SPA.
 
-```bash
-$ npm install
+### Infraestructura
+- **Docker & Docker Compose:** Contenerización de ambos servicios.
+- **Nginx:** Servidor de archivos estáticos para el frontend y proxy inverso para el backend.
+- **Servidor de Aplicaciones:** AlmaLinux 9 (Firewalld).
+
+---
+
+## 📁 Estructura del Proyecto
+
+```text
+conciliacion/
+├── docker-compose.yml
+├── .env                           # Variables de entorno (no subir a Git)
+├── conciliacion-service/          # Backend NestJS
+│   ├── src/
+│   │   ├── sigep/
+│   │   │   ├── dto/
+│   │   │   ├── sigep.controller.ts
+│   │   │   ├── sigep.service.ts
+│   │   │   └── sigep.module.ts
+│   │   ├── app.module.ts
+│   │   └── main.ts
+│   ├── Dockerfile
+│   └── package.json
+└── frontend-web/                  # Frontend React
+    ├── src/
+    │   ├── pages/
+    │   │   └── ConciliacionSigepPage.tsx
+    │   ├── services/
+    │   │   └── sigepService.ts
+    │   └── App.tsx
+    ├── Dockerfile
+    ├── nginx.conf
+    └── package.json
 ```
 
-## Compile and run the project
+---
 
-```bash
-# development
-$ npm run start
+## 🗄️ Base de Datos (Esquema `sigep_rep`)
 
-# watch mode
-$ npm run start:dev
+El sistema consulta las siguientes tablas existentes en la base de datos de PostgreSQL:
 
-# production mode
-$ npm run start:prod
+- `facturas_excel`: Datos extraídos del archivo Excel.
+- `transacciones`: Datos de C-21 en SIGEP.
+- `documentos`: Documentos de respaldo (PDFs).
+
+---
+
+## ⚙️ Variables de Entorno
+
+Crea un archivo `.env` en la raíz del proyecto (junto al `docker-compose.yml`) con las credenciales de la base de datos PostgreSQL remota:
+
+```env
+# PostgreSQL Remoto
+DB_HOST=192.168.238.61
+DB_PORT=5432
+DB_USER=sigep_user
+DB_PASSWORD=tu_password_real
+DB_NAME=gestion
 ```
 
-## Run tests
+Para el frontend en desarrollo, crea el archivo `frontend-web/.env.development`:
 
-```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+```env
+VITE_CONCILIACION_API=http://192.168.238.60:3001
 ```
 
-## Deployment
+---
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+## 🚀 Despliegue con Docker (Recomendado)
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+1. Asegúrate de tener Docker y Docker Compose instalados.
+2. Abre los puertos necesarios en el firewall del servidor (AlmaLinux):
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+sudo firewall-cmd --permanent --zone=public --add-port=3001/tcp
+sudo firewall-cmd --permanent --zone=public --add-port=8080/tcp
+sudo firewall-cmd --reload
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+3. Construye y levanta los contenedores:
 
-## Observability
+```bash
+docker compose up -d --build
+```
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
+4. Verifica que ambos servicios estén corriendo:
 
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
+```bash
+docker compose ps
+```
 
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
+- **Backend:** Corriendo internamente y expuesto en el puerto `3001`.
+- **Frontend:** Corriendo en el puerto `8080`. Accede a través de `http://<IP-DEL-SERVIDOR>:8080/conciliacion-sigep`.
 
-This project is already instrumented. Create a free account at [observe.nestjs.com](https://observe.nestjs.com), add an application, and paste the generated app key and secret into the `ObserveModule.forRoot()` call in `src/app.module.ts`.
+---
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+## 💻 Desarrollo Local (Sin Docker)
 
-## Resources
+### Backend
+```bash
+cd conciliacion-service
+npm install
+# Asegúrate de tener el archivo .env o las variables configuradas
+npm run start:dev
+```
 
-Check out a few resources that may come in handy when working with NestJS:
+### Frontend
+```bash
+cd frontend-web
+npm install
+npm run dev -- --host 0.0.0.0
+```
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+---
 
-## Support
+## 🔌 API Endpoints
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+### 1. Obtener listado maestro de C-21
+Devuelve los C-21 agrupados con sus sumatorias de facturas y pagos.
 
-## Stay in touch
+- **URL:** `GET /sigep/conciliacion/c21`
+- **Query Params:**
+  - `fechaInicial` (YYYY-MM-DD) - Requerido
+  - `fechaFinal` (YYYY-MM-DD) - Requerido
+  - `page` (number) - Opcional (default: 1)
+  - `limit` (number) - Opcional (default: 20)
+- **Respuesta:**
+  ```json
+  {
+    "data": [
+      {
+        "nro_c21_raw": "5.1.0",
+        "nro_c21_devengado": "510",
+        "monto_facturado": "1500.00",
+        "monto_pagado": "1500.00",
+        "monto_c21": "1500.00"
+      }
+    ],
+    "total": 100,
+    "page": 1,
+    "limit": 20
+  }
+  ```
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+### 2. Obtener detalle de facturas de un C-21
+Devuelve las facturas asociadas a un C-21 específico.
 
-## License
+- **URL:** `GET /sigep/conciliacion/c21/:raw/:dev/facturas`
+- **Params:**
+  - `raw` - Ej: `5.1.0` (nro_c21_raw)
+  - `dev` - Ej: `510` (nro_c21_devengado)
+- **Query Params:**
+  - `fechaInicial` (YYYY-MM-DD)
+  - `fechaFinal` (YYYY-MM-DD)
+- **Respuesta:** Array de objetos `FacturaDetalle` con los montos, estado de descarga y rutas de PDFs.
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+---
+
+## 🛠️ Solución de Problemas Comunes
+
+### El puerto 8080 ya está en uso
+Si al levantar el frontend en Docker sale `bind: address already in use`, cambia el puerto en el `docker-compose.yml`:
+```yaml
+ports:
+  - "8081:80"
+```
+Y vuelve a ejecutar `docker compose up -d`.
+
+### Error de CORS en desarrollo
+Asegúrate de que el backend (`main.ts`) tenga `app.enableCors({ origin: true, credentials: true });` y que la URL `VITE_CONCILIACION_API` en el frontend apunte a la IP correcta del servidor, no a `localhost`.
+
+### TypeScript estricto en Docker (fechas)
+Vite compila con `verbatimModuleSyntax`. Al importar interfaces (como `C21Master`), usa siempre `import type { C21Master }` para evitar errores en el build de producción.

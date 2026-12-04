@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query, Post } from '@nestjs/common';
 import { SigepService } from './sigep.service';
 import { FilterSigepDto } from './dto/filter-sigep.dto';
 
@@ -28,5 +28,15 @@ export class SigepController {
     @Query() q: FilterSigepDto,
   ) {
     return this.service.getDetalle(raw, dev, q.fechaInicial, q.fechaFinal);
+  }
+
+  @Post('descargar')
+  descargar(@Query() q: FilterSigepDto) {
+    return this.service.descargarDocumentos(q.fechaInicial, q.fechaFinal);
+  }
+
+  @Get('descargar/estado')
+  getEstado() {
+    return this.service.getEstadoDescarga();
   }
 }

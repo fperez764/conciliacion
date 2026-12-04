@@ -1,6 +1,6 @@
-import { useMemo, useState, type ChangeEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle2, FileText, ExternalLink, Loader2, Calendar } from 'lucide-react';
+import { useMemo, useState, useEffect, type ChangeEvent } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, CheckCircle2, FileText, ExternalLink, Loader2, Calendar, Download } from 'lucide-react';
 import { 
   type C21Master, 
   type FacturaDetalle, 
@@ -13,16 +13,51 @@ const fmtBs = (n: number) =>
   `Bs. ${n.toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function ConciliacionSigepPage() {
-  // Por defecto buscamos en el año 2026 como acordamos
+  const queryClient = useQueryClient();
+  
   const [fechaIni, setFechaIni] = useState('2026-01-01');
   const [fechaFin, setFechaFin] = useState('2026-12-31');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<C21Master | null>(null);
+  const [monitoreandoDescarga, setMonitoreandoDescarga] = useState(false);
 
+  // 1. Consulta del maestro (paginado)
   const { data: response, isLoading, isError, error } = useQuery({
     queryKey: ['sigep-c21', fechaIni, fechaFin, page],
     queryFn: () => sigepApi.listC21(fechaIni, fechaFin, page, 20),
   });
+
+  // 2. Mutación para iniciar la descarga (CORREGIDA: sin el parámetro 'data')
+  const { mutate: iniciarDescarga, isPending: isDownloading } = useMutation({
+    mutationFn: () => sigepApi.descargarC21(fechaIni, fechaFin),
+    onSuccess: () => {
+      // Al iniciar, activamos el monitoreo
+      setMonitoreandoDescarga(true);
+    },
+    onError: () => {
+      alert('❌ Error al intentar iniciar la descarga en el servidor.');
+    }
+  });
+
+  // 3. Consulta automática del estado cada 3 segundos (Polling)
+  const { data: estadoDescarga } = useQuery({
+    queryKey: ['estado-descarga'],
+    queryFn: () => sigepApi.obtenerEstadoDescarga(),
+    enabled: monitoreandoDescarga,
+    refetchInterval: monitoreandoDescarga ? 3000 : false,
+  });
+
+  // 4. Efecto para detectar cuando termina la descarga
+  useEffect(() => {
+    if (monitoreandoDescarga && estadoDescarga && !estadoDescarga.enProceso) {
+      setMonitoreandoDescarga(false);
+      alert(`✅ ${estadoDescarga.mensaje}`);
+      
+      // Refrescamos las consultas para que la tabla muestre los nuevos PDFs
+      queryClient.invalidateQueries({ queryKey: ['sigep-c21'] });
+      queryClient.invalidateQueries({ queryKey: ['sigep-facturas'] });
+    }
+  }, [estadoDescarga, monitoreandoDescarga, queryClient]);
 
   const c21List = response?.data ?? [];
   const totalRecords = response?.total ?? 0;
@@ -38,22 +73,39 @@ export default function ConciliacionSigepPage() {
           <span className="text-gray-600">Desde</span>
           <DateInput
             value={fechaIni}
-            onChange={(val) => {
-              setFechaIni(val);
-              setPage(1);
-            }}
+            onChange={(val) => { setFechaIni(val); setPage(1); }}
           />
         </label>
         <label className="text-xs">
           <span className="text-gray-600">Hasta</span>
           <DateInput
             value={fechaFin}
-            onChange={(val) => {
-              setFechaFin(val);
-              setPage(1);
-            }}
+            onChange={(val) => { setFechaFin(val); setPage(1); }}
           />
         </label>
+
+        {/* Botón de descarga con indicador de estado */}
+        <div className="flex items-center gap-2 mb-0.5">
+          <button
+            onClick={() => iniciarDescarga()}
+            disabled={isDownloading || (estadoDescarga?.enProceso ?? false)}
+            className="px-4 py-1.5 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded flex items-center gap-2 transition disabled:opacity-50"
+          >
+            {isDownloading || estadoDescarga?.enProceso ? (
+              <Loader2 className="animate-spin" size={16} />
+            ) : (
+              <Download size={16} />
+            )}
+            {estadoDescarga?.enProceso ? 'Descargando...' : 'Descargar C-21'}
+          </button>
+          
+          {estadoDescarga?.enProceso && (
+            <span className="text-xs text-blue-600 animate-pulse font-medium">
+              {estadoDescarga.mensaje}
+            </span>
+          )}
+        </div>
+
         <div className="flex-1" />
         <div className="text-xs text-gray-500 font-medium">
           {isLoading ? 'Cargando…' : `${totalRecords} C-21 encontrados`}
@@ -291,24 +343,13 @@ function EmptyState() {
   );
 }
 
-// 👇 INPUT CON FORMATO DD/MM/YYYY Y CALENDARIO NATIVO
 function DateInput({ value, onChange }: { value: string; onChange: (val: string) => void }) {
-  // Convertimos el YYYY-MM-DD a DD/MM/YYYY para mostrarlo
   const displayValue = value ? value.split('-').reverse().join('/') : '';
-
   const handleTextChange = (e: ChangeEvent<HTMLInputElement>) => {
-    // Solo permite números
     let v = e.target.value.replace(/\D/g, '');
     if (v.length > 8) v = v.slice(0, 8);
-
-    // Añade las barras automáticamente
-    if (v.length >= 5) {
-      v = `${v.slice(0, 2)}/${v.slice(2, 4)}/${v.slice(4)}`;
-    } else if (v.length >= 3) {
-      v = `${v.slice(0, 2)}/${v.slice(2)}`;
-    }
-
-    // Si ya hay 10 caracteres (DD/MM/YYYY), actualiza el estado en formato YYYY-MM-DD
+    if (v.length >= 5) v = `${v.slice(0, 2)}/${v.slice(2, 4)}/${v.slice(4)}`;
+    else if (v.length >= 3) v = `${v.slice(0, 2)}/${v.slice(2)}`;
     if (v.length === 10) {
       const [d, m, y] = v.split('/');
       onChange(`${y}-${m}-${d}`);
@@ -324,8 +365,6 @@ function DateInput({ value, onChange }: { value: string; onChange: (val: string)
         placeholder="DD/MM/YYYY"
         className="w-full pl-3 pr-8 py-1.5 border rounded text-sm focus:ring-2 focus:ring-blue-500 outline-none"
       />
-      
-      {/* Input invisible tipo date posicionado justo sobre el ícono para abrir el calendario */}
       <input
         type="date"
         value={value}
@@ -333,12 +372,7 @@ function DateInput({ value, onChange }: { value: string; onChange: (val: string)
         className="absolute right-0 w-8 h-full opacity-0 cursor-pointer"
         title="Seleccionar fecha"
       />
-      
-      {/* Ícono visual del calendario (no captura el clic) */}
-      <Calendar
-        size={16}
-        className="absolute right-2.5 text-gray-400 pointer-events-none"
-      />
+      <Calendar size={16} className="absolute right-2.5 text-gray-400 pointer-events-none" />
     </div>
   );
 }
