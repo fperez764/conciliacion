@@ -530,7 +530,7 @@ async def main():
             if not args.dry_run:
                 general = await descargar_general(page, ruta_base, args.fecha, args.devengado)
                 await pausa(2, 4)
-            individuales = await descargar_individuales(page, ctx, ruta_base, args.devengado, dry_run=args.dry_run)
+            # individuales = await descargar_individuales(page, ctx, ruta_base, args.devengado, dry_run=args.dry_run)
 
             resumen = {
                 "fecha": args.fecha,

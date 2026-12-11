@@ -1,12 +1,14 @@
 """
 13_cargar_actual.py
 Lee descargas/<fecha>/resumen_descarga.json y lo carga en PostgreSQL.
+Asocia el PDF general a cada transacción registrada.
 """
 import argparse
 import json
 import sys
 from datetime import datetime
 from pathlib import Path
+import os
 
 import keyring
 
@@ -14,9 +16,6 @@ from loader import Loader
 
 
 def _pg_config():
-    import os
-    from pathlib import Path
-    
     password = os.getenv("DB_PASS")
     
     if not password:
@@ -35,7 +34,7 @@ def _pg_config():
                         break
                         
     if not password:
-        raise RuntimeError("No se encontró password.")
+        raise RuntimeError("No se encontró password de base de datos.")
         
     return {
         "host": os.getenv("DB_HOST", "192.168.238.61"),
@@ -52,13 +51,13 @@ def _pg_config():
 def cargar_desde_json(fecha: str, equipo: str = "PC-UBU-SIGEP"):
     ruta = Path("descargas") / fecha
     json_path = ruta / "resumen_descarga.json"
+    
     if not json_path.exists():
         print(f"No existe: {json_path}")
         return {"ok": False, "error": "sin resumen_descarga.json"}
 
     data = json.loads(json_path.read_text(encoding="utf-8"))
 
-    # Convertir a lista si es un solo objeto (compatibilidad)
     if isinstance(data, dict):
         data = [data]
 
@@ -86,7 +85,10 @@ def cargar_desde_json(fecha: str, equipo: str = "PC-UBU-SIGEP"):
 
         total_tx = 0
         total_doc = 0
-        tx_id_ultimo = None
+        
+        general_path = None
+        if item.get("general"):
+            general_path = Path(item["general"])
 
         for ind in item.get("individuales", []):
             if ind["estado"] != "ok":
@@ -99,19 +101,13 @@ def cargar_desde_json(fecha: str, equipo: str = "PC-UBU-SIGEP"):
                 campos_detalle=ind["campos_detalle"],
                 devengado_filtro=item["devengado"],
             )
+            
             if tx_id:
                 total_tx += 1
-                tx_id_ultimo = tx_id
-                ruta_pdf = Path(ind["archivo"])
-                if ruta_pdf.exists():
-                    loader.cargar_documento(tx_id, ruta_pdf, tipo="individual")
+                
+                if general_path and general_path.exists():
+                    loader.cargar_documento(tx_id, general_path, tipo="general")
                     total_doc += 1
-
-        if item.get("general") and tx_id_ultimo:
-            general_path = Path(item["general"])
-            if general_path.exists():
-                loader.cargar_documento(tx_id_ultimo, general_path, tipo="general")
-                total_doc += 1
 
         loader.cerrar_ejecucion(ejec_id, "exitoso", total_tx, total_doc)
         total_ejecuciones += 1

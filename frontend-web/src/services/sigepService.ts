@@ -19,6 +19,7 @@ export interface C21Master {
   estado_doc: string | null;
   fecha_elaboracion: string | null;
   documentos_count: string;
+  documento_ruta: string | null;
 }
 
 export interface FacturaDetalle {
@@ -47,7 +48,6 @@ export interface FacturaDetalle {
 
 export const num = (v: string | null | undefined) => (v ? parseFloat(v) : 0);
 
-// Función para formatear fechas a DD/MM/YYYY
 export const formatDate = (dateStr: string | null | undefined) => {
   if (!dateStr) return '—';
   const [year, month, day] = dateStr.split('T')[0].split('-');
@@ -57,25 +57,30 @@ export const formatDate = (dateStr: string | null | undefined) => {
 
 export const sigepApi = {
   listC21: (fechaInicial: string, fechaFinal: string, page: number = 1, limit: number = 20) =>
-    api
-      .get<{ data: C21Master[]; total: number; page: number; limit: number }>('/sigep/conciliacion/c21', {
-        params: { fechaInicial, fechaFinal, page, limit },
-      })
-      .then((r) => r.data),
+    api.get<{ data: C21Master[]; total: number; page: number; limit: number }>('/sigep/conciliacion/c21', {
+      params: { fechaInicial, fechaFinal, page, limit },
+    }).then((r) => r.data),
 
-  listFacturas: (raw: string, dev: string, fechaInicial: string, fechaFinal: string) =>
-    api
-      .get<FacturaDetalle[]>(
-        `/sigep/conciliacion/c21/${encodeURIComponent(raw)}/${encodeURIComponent(dev)}/facturas`,
-        { params: { fechaInicial, fechaFinal } },
-      )
-      .then((r) => r.data),
+  listFacturas: (raw: string, dev: string) =>
+    api.get<FacturaDetalle[]>(
+      `/sigep/conciliacion/c21/${encodeURIComponent(raw)}/${encodeURIComponent(dev)}/facturas`,
+    ).then((r) => r.data),
 
   descargarC21: (fechaInicial: string, fechaFinal: string) =>
     api.post('/sigep/conciliacion/descargar', null, {
       params: { fechaInicial, fechaFinal },
     }).then((r) => r.data),
 
+  reintentarDescargas: (fechaInicial: string, fechaFinal: string) =>
+    api.post('/sigep/conciliacion/reintentar', null, {
+      params: { fechaInicial, fechaFinal },
+    }).then((r) => r.data),
+
   obtenerEstadoDescarga: () => 
     api.get<{ enProceso: boolean; mensaje: string }>('/sigep/conciliacion/descargar/estado').then(r => r.data),
+
+  unificarPdfs: (raw: string, dev: string, fechaInicial: string, fechaFinal: string) =>
+    api.post<{ url: string }>('/sigep/conciliacion/unificar', null, {
+      params: { raw, dev, fechaInicial, fechaFinal },
+    }).then((r) => r.data),
 };

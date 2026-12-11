@@ -5,6 +5,7 @@ Si la base no está disponible, encola en SQLite local y reintenta.
 import hashlib
 import json
 import sqlite3
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -25,7 +26,24 @@ def _parse_float(s):
     if not s:
         return None
     try:
-        return float(str(s).replace(",", ""))
+        s = str(s).strip().replace(' ', '')
+        limpio = re.sub(r'[^\d,\.-]', '', s)
+        if not limpio:
+            return None
+            
+        if ',' in limpio and '.' in limpio:
+            if limpio.rfind(',') > limpio.rfind('.'):
+                limpio = limpio.replace('.', '').replace(',', '.')
+            else:
+                limpio = limpio.replace(',', '')
+        elif ',' in limpio:
+            limpio = limpio.replace(',', '.')
+        elif '.' in limpio:
+            parts = limpio.split('.')
+            if len(parts) == 2 and len(parts[1]) == 3:
+                limpio = limpio.replace('.', '')
+                
+        return float(limpio)
     except Exception:
         return None
 
@@ -37,9 +55,6 @@ class Loader:
         self.equipo = equipo
         self._init_cola()
 
-    # ----------------------------------------------------------
-    # Cola SQLite (SIN prefijo sigep_rep., SQLite no tiene schemas)
-    # ----------------------------------------------------------
     def _init_cola(self):
         self.cola_path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(self.cola_path) as conn:
@@ -89,9 +104,6 @@ class Loader:
             except Exception as e:
                 print(f"[cola] Falló reintento {rid}: {e}")
 
-    # ----------------------------------------------------------
-    # Conexión PostgreSQL
-    # ----------------------------------------------------------
     def _conectar(self):
         try:
             return psycopg2.connect(**self.pg_config)
@@ -99,16 +111,12 @@ class Loader:
             print(f"[pg] No se pudo conectar: {e}")
             return None
 
-    # ----------------------------------------------------------
-    # Ejecuciones
-    # ----------------------------------------------------------
     def crear_ejecucion(self, fecha_proceso, devengado_filtro):
         conn = self._conectar()
         if conn is None:
             return None
         try:
             with conn.cursor() as cur:
-                # Cerrar huérfanas (mismo equipo, en_curso, más de 1 hora)
                 cur.execute("""
                     UPDATE sigep_rep.ejecuciones
                     SET estado = 'fallido', fin = now(),
@@ -156,15 +164,16 @@ class Loader:
         finally:
             conn.close()
 
-    # ----------------------------------------------------------
-    # Transacciones (38 columnas = 38 placeholders)
-    # ----------------------------------------------------------
     def cargar_transaccion(self, ejecucion_id, campos_listado, campos_detalle, devengado_filtro):
         cl = campos_listado
         cd = campos_detalle
 
         id_tx = f"{cl.get('entidad')}-{cl.get('dir_adm')}-{cl.get('nro_devengado')}-{cl.get('nro_percibido')}-{cl.get('sec')}"
         extras = {k: v for k, v in cl.items() if k.startswith("col_")}
+
+        monto_detalle = _parse_float(cd.get('Total Monto:'))
+        monto_listado = _parse_float(cl.get('total'))
+        monto_final = monto_detalle if (monto_detalle is not None and monto_detalle > 1) else monto_listado
 
         conn = self._conectar()
         if conn is None:
@@ -193,18 +202,10 @@ class Loader:
                         presupuestario, extra_listado,
                         equipo_origen, devengado_filtro
                     ) VALUES (
-                        %s, %s,
-                        %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s,
-                        %s, %s, %s,
-                        %s, %s, %s,
-                        %s, %s, %s,
-                        %s, %s, %s,
-                        %s, %s, %s, %s, %s,
-                        %s, %s, %s,
-                        %s, %s, %s,
-                        %s, %s,
-                        %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     ON CONFLICT (id_transaccion) DO UPDATE SET
                         estado_doc = EXCLUDED.estado_doc,
@@ -238,7 +239,7 @@ class Loader:
                     cd.get('Compra Venta (Requerido)'),
                     _parse_float(cd.get('Tipo de Cambio (Requerido)')),
                     _parse_date(cd.get('Fecha de Tipo de Cambio')),
-                    _parse_float(cd.get('Total Monto:')),
+                    monto_final,
                     _parse_date(cd.get('Fecha de Verificación:')),
                     _parse_date(cd.get('Fecha de Desverificación:')),
                     _parse_date(cd.get('Fecha Aprobación')),
@@ -263,9 +264,6 @@ class Loader:
         finally:
             conn.close()
 
-    # ----------------------------------------------------------
-    # Documentos
-    # ----------------------------------------------------------
     def cargar_documento(self, transaccion_id, ruta_pdf: Path, tipo: str):
         if not ruta_pdf.exists():
             print(f"[doc] No existe: {ruta_pdf}")

@@ -1,7 +1,6 @@
 """
 11_login_y_descarga.py
-Login SIGEP + descarga C-21 en UN SOLO proceso Playwright.
-Adaptado para recibir un rango de fechas, buscar en la BD y descargar en lote.
+Login SIGEP + extracción de datos + descarga del PDF general del C-21.
 """
 import argparse
 import asyncio
@@ -37,9 +36,6 @@ async def pausa(min_s=1.0, max_s=2.5):
     await asyncio.sleep(random.uniform(min_s, max_s))
 
 async def login_sigep(page):
-    import os
-    from pathlib import Path
-
     usuario = os.getenv("SIGEP_USUARIO")
     clave = os.getenv("SIGEP_CLAVE")
 
@@ -89,10 +85,14 @@ async def login_sigep(page):
         cur = page.url
         if "/faces/" in cur or "jspx" in cur.lower():
             resultado = "adf"; break
+        if "changepass" in cur:
+            resultado = "requiere_cambio_clave"; break
         if "error=" in cur or "invalid" in cur.lower():
             resultado = "oauth_error"; break
 
     if resultado != "adf":
+        if resultado == "requiere_cambio_clave":
+            raise RuntimeError("El SIGEP exige cambiar la contraseña. Por favor, ingresa manualmente, cambia la clave y actualiza el .env")
         await page.screenshot(path="/app/error_redirect.png")
         raise RuntimeError(f"Login falló: {resultado}. URL: {page.url}")
 
@@ -298,50 +298,18 @@ async def extraer_campos_detalle(page):
             while (out[key] !== undefined) { key = `${label}_${i}`; i++; }
             out[key] = valor;
         }
+        const textoCompleto = document.body.innerText;
+        const match = textoCompleto.match(/TOTAL\s+DOCUMENTO\s*:?\s*([\d.,]+)/i);
+        if (match && match[1]) {
+            out['Total Monto:'] = match[1];
+        }
         out['_titulo_pantalla'] = norm(document.querySelector('h1, .Titulo, [class*="titulo"]')?.innerText || '');
         out['_url'] = location.href;
         return out;
     }""")
 
-async def descargar_desde_detalle(page, ctx, idx, destino):
-    try:
-        loc = page.locator('[data-sigep-results="1"] a[title="Consultar"]').nth(idx)
-        if await loc.count() == 0: return False, "no_link", {}
-        await loc.click(timeout=10000, force=True)
-    except Exception as e:
-        return False, f"click_error: {e}", {}
-
-    try:
-        await page.wait_for_function("() => document.body.innerText.includes('DOCUMENTO')", timeout=20000)
-        await page.wait_for_timeout(500)
-    except PWTimeout:
-        return False, "detalle_timeout", {}
-
-    campos = await extraer_campos_detalle(page)
-
-    boton = None
-    for sel in ['img[title="PDF"]:visible', 'img[title*="PDF" i]:visible', 'img[alt*="PDF" i]:visible']:
-        loc = page.locator(sel).first
-        if await loc.count() > 0:
-            boton = loc; break
-
-    if not boton:
-        return False, "no_pdf_button", campos
-
-    try:
-        async with page.expect_download(timeout=20000) as dl:
-            await boton.click(timeout=10000, force=True)
-        download = await dl.value
-        await download.save_as(destino)
-        return True, "download", campos
-    except Exception as e:
-        return False, f"download_error: {e}", campos
-
-async def descargar_individuales(page, ctx, ruta_base, devengado, dry_run=False):
-    individuales_dir = ruta_base / "individuales"
-    individuales_dir.mkdir(parents=True, exist_ok=True)
+async def extraer_datos_tabla(page, ctx, ruta_base, devengado):
     resultados = []
-
     filas = await page.evaluate(r"""() => {
         const t = document.querySelector('[data-sigep-results="1"]');
         if (!t) return [];
@@ -350,7 +318,7 @@ async def descargar_individuales(page, ctx, ruta_base, devengado, dry_run=False)
             .map((tr, i) => ({idx: i, campos: [...tr.querySelectorAll('td')].map(td => td.innerText.trim())}));
     }""")
 
-    print(f"  [individuales] {len(filas)} fila(s) con Consultar")
+    print(f"  [transacciones] Extrayendo datos de {len(filas)} fila(s)...")
     CAMPOS = ["opciones","entidad","dir_adm","nro_devengado","nro_percibido","sec","dev","per",
               "estado","tipo_doc","sistema","medio_percepcion","total","fecha_elaboracion","resumen"]
 
@@ -359,28 +327,33 @@ async def descargar_individuales(page, ctx, ruta_base, devengado, dry_run=False)
         for j, v in enumerate(f['campos']):
             k = CAMPOS[j] if j < len(CAMPOS) else f"col_{j}"
             registro[k] = v
-        print(f"  [individuales] fila {i+1}: dev={registro.get('nro_devengado','')} total={registro.get('total','')}")
-
-        if dry_run:
-            resultados.append({"fila": i+1, "estado": "dry_run", "campos_listado": registro, "campos_detalle": {}})
-            continue
-
-        destino = individuales_dir / f"{devengado}_{i+1:03d}.pdf"
-        ok, motivo, campos = await descargar_desde_detalle(page, ctx, i, destino)
-        if ok:
-            print(f"     {destino.name}")
-            resultados.append({"fila": i+1, "archivo": str(destino), "estado": "ok", "campos_listado": registro, "campos_detalle": campos})
-            await pausa(1.5, 3.0)
-        else:
-            print(f"     {motivo}")
-            resultados.append({"fila": i+1, "archivo": None, "estado": motivo, "campos_listado": registro, "campos_detalle": campos})
-
-        if i < len(filas) - 1:
-            try:
-                await page.go_back(timeout=10000)
-                await page.wait_for_timeout(3000)
-            except Exception:
-                pass
+        
+        try:
+            loc = page.locator('[data-sigep-results="1"] a[title="Consultar"]').nth(i)
+            if await loc.count() > 0:
+                await loc.click(timeout=10000, force=True)
+                await page.wait_for_function("() => document.body.innerText.includes('DOCUMENTO')", timeout=20000)
+                await page.wait_for_timeout(500)
+                
+                campos_detalle = await extraer_campos_detalle(page)
+                
+                resultados.append({
+                    "fila": i+1, 
+                    "archivo": None,
+                    "estado": "ok", 
+                    "campos_listado": registro, 
+                    "campos_detalle": campos_detalle
+                })
+                print(f"     fila {i+1} extraída")
+                
+                if i < len(filas) - 1:
+                    await page.go_back(timeout=10000)
+                    await page.wait_for_timeout(3000)
+        except Exception as e:
+            print(f"     Error extrayendo fila {i+1}: {e}")
+            resultados.append({"fila": i+1, "archivo": None, "estado": "error_extraccion", "campos_listado": registro, "campos_detalle": {}})
+            try: await page.go_back(timeout=5000)
+            except: pass
 
     return resultados
 
@@ -390,11 +363,46 @@ async def main():
     ap.add_argument("--fecha-inicial", default=None)
     ap.add_argument("--fecha-final", default=None)
     ap.add_argument("--fecha", default=datetime.now().strftime("%Y-%m-%d"))
+    ap.add_argument("--retry", action="store_true")
     args = ap.parse_args()
 
     devengados = []
     if args.devengado:
         devengados = [args.devengado]
+    
+    # 👇 MODIFICACIÓN: El reintento ahora también filtra por fechas
+    elif args.retry:
+        if not args.fecha_inicial or not args.fecha_final:
+            print("[FALLO] Se requiere rango de fechas para reintentar.")
+            sys.exit(1)
+            
+        print(f"Buscando C-21 pendientes de descarga entre {args.fecha_inicial} y {args.fecha_final} en la BD...")
+        try:
+            conn = psycopg2.connect(
+                host=os.getenv("DB_HOST", "192.168.238.61"), 
+                port=os.getenv("DB_PORT", "5432"), 
+                dbname=os.getenv("DB_NAME", "gestion"), 
+                user=os.getenv("DB_USER", "sigep_user"), 
+                password=os.getenv("DB_PASS", keyring.get_password("postgresql", "clave")),
+                sslmode="require"
+            )
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT DISTINCT f.nro_c21_devengado 
+                    FROM sigep_rep.facturas_excel f
+                    LEFT JOIN sigep_rep.transacciones t ON t.nro_devengado = f.nro_c21_devengado
+                    LEFT JOIN sigep_rep.documentos d ON d.transaccion_id = t.id AND d.tipo = 'general'
+                    WHERE d.id IS NULL
+                      AND f.nro_c21_devengado IS NOT NULL
+                      AND f.fecha_excel BETWEEN %s AND %s
+                """, (args.fecha_inicial, args.fecha_final))
+                devengados = [row[0] for row in cur.fetchall()]
+            conn.close()
+            print(f"  Se encontraron {len(devengados)} C-21 pendientes para este rango.")
+        except Exception as e:
+            print(f"Error conectando a BD: {e}")
+            sys.exit(1)
+            
     elif args.fecha_inicial and args.fecha_final:
         print(f"Buscando C-21 entre {args.fecha_inicial} y {args.fecha_final} en la BD...")
         try:
@@ -440,7 +448,7 @@ async def main():
         )
         page = await ctx.new_page()
 
-        resultados_totales = []  # Acumulador global
+        resultados_totales = []
 
         try:
             print("[1/5] Login SIGEP")
@@ -449,7 +457,6 @@ async def main():
             for i, dev in enumerate(devengados):
                 print(f"\n=== PROCESANDO DEVENGADO {i+1}/{len(devengados)}: {dev} ===")
                 try:
-                    # Navegar al reporte en cada iteración para limpiar el estado
                     print("[2/5] Navegando al reporte")
                     if not await navegar_al_reporte(page):
                         print(f"[FALLO] Navegación falló para {dev}")
@@ -464,12 +471,9 @@ async def main():
                         print(f"Sin resultados para {dev}")
                         continue
 
-                    print(f"[5/5] Descargando")
+                    print(f"[5/5] Extrayendo datos y descargando general")
                     
-                    # 1. Primero descargar los individuales (para no perder la tabla)
-                    individuales = await descargar_individuales(page, ctx, ruta_base, dev)
-                    
-                    # 2. Luego descargar el general (esto puede recargar la página)
+                    individuales = await extraer_datos_tabla(page, ctx, ruta_base, dev)
                     general = await descargar_general(page, ruta_base, args.fecha, dev)
 
                     resultados_totales.append({
@@ -480,7 +484,6 @@ async def main():
                         "individuales": individuales,
                     })
                     
-                    # Guardar el JSON después de cada devengado para no perder progreso
                     json_path = ruta_base / "resumen_descarga.json"
                     json_path.write_text(json.dumps(resultados_totales, indent=2, ensure_ascii=False), encoding="utf-8")
                     print(f"  [JSON] Progreso guardado en {json_path}")
@@ -489,17 +492,15 @@ async def main():
 
                 except Exception as e_dev:
                     print(f"[ERROR] Falló el devengado {dev}: {e_dev}")
-                    # Guardamos lo que llevamos hasta ahora
                     json_path = ruta_base / "resumen_descarga.json"
                     json_path.write_text(json.dumps(resultados_totales, indent=2, ensure_ascii=False), encoding="utf-8")
                     continue
 
-            print(f"\n✅ Proceso completado. Total devengados procesados: {len(resultados_totales)}")
+            print(f"\n Proceso completado. Total devengados procesados: {len(resultados_totales)}")
             await browser.close()
 
         except Exception as e:
             print(f"\n[ERROR GLOBAL] {e}")
-            # Intentar guardar lo que se tenga
             if resultados_totales:
                 json_path = ruta_base / "resumen_descarga.json"
                 json_path.write_text(json.dumps(resultados_totales, indent=2, ensure_ascii=False), encoding="utf-8")
