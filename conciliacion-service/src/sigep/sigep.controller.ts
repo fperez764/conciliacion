@@ -1,4 +1,7 @@
-import { Controller, Get, Param, Query, Post } from '@nestjs/common';
+import { Controller, Get, Param, Query, Post, UseInterceptors, UploadedFile } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname } from 'path';
 import { SigepService } from './sigep.service';
 import { FilterSigepDto } from './dto/filter-sigep.dto';
 
@@ -41,5 +44,22 @@ export class SigepController {
     @Query() q: FilterSigepDto,
   ) {
     return this.service.unificarPdfs(raw, dev, q.fechaInicial, q.fechaFinal);
+  }
+
+  @Post('descargar-facturas-excel')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: './uploads', // Se creará en el contenedor
+        filename: (req, file, cb) => {
+          const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+          cb(null, `excel-${uniqueSuffix}${extname(file.originalname)}`);
+        },
+      }),
+    }),
+  )
+  subirExcelYDescargar(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new Error('No se recibió ningún archivo');
+    return this.service.descargarFacturasDesdeExcel(file.path);
   }
 }

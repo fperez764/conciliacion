@@ -282,4 +282,27 @@ export class SigepService {
 
     return { url: `/descargas/unificados/${safeName}` };
   }
+
+  async descargarFacturasDesdeExcel(filePath: string) {
+    if (this.descargaEstado.enProceso) {
+      return { status: 'error', message: 'Ya hay un proceso de descarga en curso.' };
+    }
+    this.descargaEstado = { enProceso: true, mensaje: 'Descargando facturas desde el Excel...' };
+    
+    // Lanzamos el script 15 pasándole la ruta del archivo subido
+    const comando = `python3 /app/python-scripts/15_descargar_facturas.py --excel ${filePath} --workers 3`;
+    
+    const child = spawn('sh', ['-c', comando]);
+    child.stdout.on('data', (data) => console.log(`[Python Facturas]: ${data.toString()}`));
+    child.stderr.on('data', (data) => console.error(`[Python Facturas Error]: ${data.toString()}`));
+    
+    child.on('close', (code) => {
+      this.descargaEstado = { enProceso: false, mensaje: code === 0 ? 'Facturas del Excel procesadas.' : 'Error al procesar el Excel.' };
+      // Opcional: Borrar el archivo subido después de procesarlo
+      // import * as fs from 'fs'; if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    });
+    
+    return { status: 'processing', message: 'Procesando Excel e iniciando descarga...' };
+  }
+
 }

@@ -83,4 +83,12 @@ export const sigepApi = {
     api.post<{ url: string }>('/sigep/conciliacion/unificar', null, {
       params: { raw, dev, fechaInicial, fechaFinal },
     }).then((r) => r.data),
+
+  subirExcelYDescargarFacturas: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/sigep/conciliacion/descargar-facturas-excel', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then((r) => r.data);
+  },  
 };
