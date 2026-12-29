@@ -35,12 +35,13 @@ COLS_ESPERADAS = {
     "mes":              "Mes",
 }
 
+
 def _password():
-    # 👇 Usamos la variable de entorno de Docker en lugar de keyring
     pwd = os.getenv("DB_PASS")
     if not pwd:
         raise RuntimeError("No hay password de PostgreSQL en las variables de entorno")
     return pwd
+
 
 def _pg_facturas():  # .102, sin SSL
     return {
@@ -49,19 +50,22 @@ def _pg_facturas():  # .102, sin SSL
         "sslmode": "prefer", "connect_timeout": 10,
     }
 
+
 def _pg_sigep():  # .61, con SSL
     return {
-        "host": os.getenv("DB_HOST", "192.168.238.61"), 
+        "host": os.getenv("DB_HOST", "192.168.238.61"),
         "port": int(os.getenv("DB_PORT", "5432")),
-        "dbname": os.getenv("DB_NAME", "gestion"), 
-        "user": os.getenv("DB_USER", "sigep_user"), 
+        "dbname": os.getenv("DB_NAME", "gestion"),
+        "user": os.getenv("DB_USER", "sigep_user"),
         "password": _password(),
         "sslmode": "require", "connect_timeout": 10,
         "options": "-c search_path=sigep_rep,public",
     }
 
+
 def _normalizar_col(s):
     return " ".join(str(s).strip().split()).lower()
+
 
 def _parse_fecha(valor):
     if valor is None or (isinstance(valor, float) and pd.isna(valor)):
@@ -74,6 +78,7 @@ def _parse_fecha(valor):
         return pd.to_datetime(valor, dayfirst=True).date()
     except Exception:
         return None
+
 
 def extraer_c21_componentes(raw):
     if raw is None or (isinstance(raw, float) and pd.isna(raw)):
@@ -97,6 +102,7 @@ def extraer_c21_componentes(raw):
             out.append(p)
     return tuple(out)
 
+
 def buscar_url_factura(conn, nro, fecha):
     with conn.cursor() as cur:
         if fecha is None:
@@ -113,6 +119,7 @@ def buscar_url_factura(conn, nro, fecha):
             """, (nro, fecha))
         row = cur.fetchone()
         return row[0] if row else None
+
 
 def descargar_pdf(url, destino):
     import hashlib
@@ -149,6 +156,7 @@ def descargar_pdf(url, destino):
             time.sleep(PAUSA_REINTENTO * intento)
 
     return False, "error_red", ultimo_motivo, 0, None
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -363,3 +371,7 @@ def main():
     print(f"  Nuevos insertados: {nuevos}")
     print(f"  Omitidos (ya existían): {omitidos}")
     print(f"  Fallidos: {fallos}")
+
+
+if __name__ == "__main__":
+    main()
